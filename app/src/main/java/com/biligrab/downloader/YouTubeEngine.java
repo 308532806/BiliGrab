@@ -357,8 +357,9 @@ public final class YouTubeEngine {
                     firstClientRelated = e;
                 }
                 boolean more = i < PLAYER_CLIENT_LADDER.length - 1;
-                // 只有看着像风控时才继续往下试。视频是私有的、已删除的，
-                // 换客户端也没用，不该让人白等四个来回。
+                // 只有看着像风控 / 客户端问题时才继续往下试。
+                // 真正私有的视频回的是 "Private video. Sign in ..."，
+                // 不在 clientRelated 的名单里，不会触发这条重试链。
                 if (!more || !related) {
                     throw e;
                 }
@@ -384,35 +385,50 @@ public final class YouTubeEngine {
      *
      * <p>为什么要阶梯，而不是一次就传一组"好"的：</p>
      *
-     * <p>本应用没有 JS 运行时（Deno / Node），yt-dlp 2026.08.19 因此在
-     * {@code _video.py} 里落到 {@code _DEFAULT_JSLESS_CLIENTS}，而那一项**只有
-     * {@code visionos} 一个**。也就是说正常情况下所有请求都只经由这一个客户端。
-     * 机房 IP（机场、云主机上的 VPN）一旦被 YouTube 风控，这个客户端给出的流地址
-     * 是带 PO token 校验的 —— 表现为**画质列表正常、一下载就 403**，
-     * 而 CDN 还会报「签名失效」，极具误导性。</p>
+     * <p>先纠正一个曾经写在这里的错误结论：<b>本应用是有 JS 运行时的。</b>
+     * youtubedl-android 0.18.1 的 {@code executeImpl} 会给每次调用自动追加
+     * {@code --js-runtimes quickjs:<nativeLibraryDir>/libqjs.so}，而 libqjs.so
+     * 是随 APK 的 JNI 目录下发的 QuickJS 2025-04-26（见 vendor/jni/&lt;abi&gt;/libqjs.so），
+     * 正好满足 yt-dlp 的 quickjs provider 要求的版本。所以 n-sig 是解得开的，
+     * 默认客户端也不是 {@code JSLESS} 那一档。</p>
+     *
+     * <p>yt-dlp 2026.12.12 在 JS 运行时可用时的默认客户端是
+     * {@code tv_samsung,visionos}（旧版 2026.08.19 是 {@code visionos,web}）。
+     * 机房 IP（机场、云主机上的 VPN）一旦被 YouTube 风控，这些客户端给出的
+     * 结果是极具误导性的：可能是「Video unavailable. This video is not available」，
+     * 也可能是解析成功但直链带 PO token 校验 —— 表现为**画质列表正常、一下载就 403**，
+     * 而 CDN 还会报「签名失效」。同一个视频换一个客户端往往就正常了，
+     * 所以不能把第一档的失败当成结论。</p>
      *
      * <p>换客户端往往能绕开：{@code web_embedded} / {@code tv} / {@code mweb}
      * 对同一个 IP 的容忍度并不一样。所以先试默认（干净 IP 上最快），
      * 失败且原因与客户端有关时再往下走。</p>
      *
      * <p>客户端名取自该版本 yt-dlp 的 {@code INNERTUBE_CLIENTS}，不是凭记忆写的：
-     * {@code web_safari, web_embedded, web_music, web_creator, android, android_vr,
-     * ios, visionos, mweb, tv, tv_downgraded, tv_simply}。
+     * {@code web, web_safari, web_embedded, web_music, web_creator, android, android_vr,
+     * ios, ios_producer, visionos, mweb, tv, tv_downgraded, tv_samsung, tv_simply}。
+     * 第三档刻意只放免 JS 解签的客户端（{@code REQUIRE_JS_PLAYER=False}），
+     * 万一某台设备上 QuickJS 没被识别出来，还有一档能走。
      * 末项 {@code all} 是 yt-dlp 自己支持的取值，会把允许的客户端全试一遍。</p>
      */
     private static final String[] PLAYER_CLIENT_LADDER = {
             null,
-            "web_embedded,tv,mweb",
-            "tv_simply,android_vr,web_safari",
+            "tv_samsung,tv_downgraded,tv",
+            "web_embedded,mweb,web_safari",
+            "android_vr,ios_producer,ios,visionos",
             "all",
     };
 
     /**
      * 这个失败原因是否可能靠换客户端解决。
      *
-     * <p>只认风控与播放器相关的特征。「视频是私有的」「已被删除」这类
-     * 换客户端也没用，不该触发重试 —— 那只会让用户多等几十秒，
-     * 最后看到一模一样的错误。</p>
+     * <p>认识两类特征：一是风控与播放器相关的（换客户端真的可能变好），
+     * 二是「Video unavailable」这种<b>同名不同因</b>的文案 —— 它既可能是视频
+     * 真的没了，也可能是出口 IP 被风控时客户端随口给的一句话。
+     * 后者必须重试：否则一个正常的视频会被判死，用户只能拿到一句
+     * 「已被删除、设为私有」的错误结论（1.9.8 之前的真实投诉就是这样来的）。
+     * 代价是确实被删的视频要多跑几档客户端、多等十几秒 ——
+     * 用「报错误结论」换这点时间不划算。</p>
      */
     private static boolean clientRelated(String msg) {
         if (msg == null || msg.isEmpty()) {
@@ -443,6 +459,12 @@ public final class YouTubeEngine {
 
         String[] marks = {
                 "not a bot",              // Sign in to confirm you're not a bot
+                "sign in to confirm",     // 年龄门 / 机器人门的其它写法
+                // 被风控的客户端对一个正常视频也会回这句（见 resolve() 的说明）
+                "video unavailable",
+                "this video is not available",
+                // 区域限制：换个客户端 / 换个出口有时就能拿到流
+                "not available in your country",
                 "po token", "po_token", "potoken",
                 "unable to extract", "failed to extract",
                 "player response",
@@ -948,12 +970,20 @@ public final class YouTubeEngine {
                     + "换一个住宅 IP 的节点再试。";
         }
         if (m.contains("po token") || m.contains("po_token") || m.contains("potoken")) {
-            return "YouTube 要求这个视频的流地址附带 PO token。\n"
-                    + "本应用没有 JS 运行时，只能用受限的播放器客户端取地址。\n"
-                    + "换一个出口 IP 一般可以绕开。";
+            return "YouTube 要求这条流地址附带 PO token。\n"
+                    + "内置的 QuickJS 只负责解播放器的 JS 签名，生成不了 PO token ——\n"
+                    + "那需要一个被 YouTube 认可的登录会话。换一个出口 IP 通常可以绕开；\n"
+                    + "仍然不行时，在设置里点一次「更新引擎」再试。";
         }
-        if (m.contains("private video") || m.contains("video unavailable")
-                || m.contains("no longer available")) {
+        if (m.contains("video unavailable") || m.contains("this video is not available")) {
+            return "YouTube 没给出可用的流地址。这句话有两种读法：\n"
+                    + "  ① 视频真的不可用（已删除 / 私有 / 地区限制）；\n"
+                    + "  ② 当前网络出口被 YouTube 风控 —— 它对一个正常的视频也会回\n"
+                    + "     \"Video unavailable. This video is not available\"，属于误导性文案。\n"
+                    + "播放器客户端逐档都试过仍然如此，②的可能性更大：换一个住宅 IP 的节点，\n"
+                    + "或先在设置里点一次「更新引擎」。";
+        }
+        if (m.contains("private video") || m.contains("no longer available")) {
             return "这个视频不可用 —— 可能已被删除、设为私有，或限制了地区。";
         }
         if (hasStatus(m, "403") || hasStatus(m, "410")) {

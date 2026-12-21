@@ -373,7 +373,7 @@
                         android:paddingEnd="@dimen/space_md"
                         android:textAppearance="@style/Text.BodySmall"
                         android:textColor="@color/hyper_text_secondary"
-                        tools:text="解析引擎 2026.08.19" />
+                        tools:text="解析引擎 2026.12.12" />
 
                     <com.biligrab.downloader.ui.NeuButton
                         android:id="@+id/btnUpdateYtDlp"

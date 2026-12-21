@@ -33,7 +33,7 @@ param(
     [string]$Abi = "arm64-v8a",
     # 内置 yt-dlp 本体的目标版本。设置里那个「应用内更新」是运行时的，
     # 这里决定的是 APK 出厂自带的兜底版本 —— 拉不到就保留 AAR 自带的那份。
-    [string]$YtDlpVersion = "2026.08.19",
+    [string]$YtDlpVersion = "2026.12.12",
     [switch]$Force
 )
 
