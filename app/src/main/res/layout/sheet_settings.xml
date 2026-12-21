@@ -358,6 +358,44 @@
                     android:text="@string/settings_proxy_help"
                     android:textAppearance="@style/Text.BodySmall" />
 
+                <!-- Cookies 是可选的第二道保险：出口 IP 被 YouTube 风控时，
+                     匿名请求会直接吃 "Sign in to confirm you're not a bot"，
+                     带上登录态才会走到已登录客户端。做成内联输入框而不是
+                     弹窗，是因为它和代理一样属于「填完就关面板」的配置项，
+                     再套一层弹窗只会多一次点击。 -->
+                <com.biligrab.downloader.ui.NeuText
+                    style="@style/Widget.FieldLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_lg"
+                    android:layout_marginBottom="@dimen/space_sm"
+                    android:labelFor="@id/etYtCookie"
+                    android:text="@string/settings_cookie_label" />
+
+                <com.biligrab.downloader.ui.NeuEdit
+                    android:id="@+id/etYtCookie"
+                    style="@style/Widget.TextField"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="top|start"
+                    android:hint="@string/settings_cookie_hint"
+                    android:importantForAutofill="no"
+                    android:inputType="textMultiLine|textNoSuggestions"
+                    android:maxLines="6"
+                    android:minLines="3"
+                    android:paddingTop="@dimen/space_md"
+                    android:paddingBottom="@dimen/space_md"
+                    android:singleLine="false"
+                    android:textSize="13sp"
+                    tools:ignore="TextViewEdits" />
+
+                <com.biligrab.downloader.ui.NeuText
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_sm"
+                    android:text="@string/settings_cookie_help"
+                    android:textAppearance="@style/Text.BodySmall" />
+
                 <com.biligrab.downloader.ui.NeuLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

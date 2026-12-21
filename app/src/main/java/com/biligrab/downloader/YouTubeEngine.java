@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -335,16 +336,33 @@ public final class YouTubeEngine {
             throw new IOException(err);
         }
 
+        final Prefs prefs = new Prefs(ctx);
+        final String cookiePath = writeCookieFile(ctx, prefs.youtubeCookie());
+        final int profiles = PLAYER_CLIENT_LADDER.length;
+        // 上次成功的档位优先。失败过的档位记忆没有意义 ——
+        // 换网络 / 换节点之后，"哪一档能用"会变，所以只记成功不记失败。
+        int start = prefs.youtubeClientProfile();
+        if (start < 0 || start >= profiles) {
+            start = 0;
+        } else if (start > 0) {
+            Log.i(TAG, "上次解析成功的是第 " + start + " 档客户端，本次先从它试");
+        }
+
         IOException first = null;
         IOException firstClientRelated = null;
         IOException last = null;
-        for (int i = 0; i < PLAYER_CLIENT_LADDER.length; i++) {
+        for (int n = 0; n < profiles; n++) {
+            // 从记住的档位开始，绕一圈把其余档位都覆盖到
+            int i = (start + n) % profiles;
             String clients = PLAYER_CLIENT_LADDER[i];
             try {
-                Result r = resolveOnce(ctx, url, proxySpec, clients);
+                Result r = resolveOnce(ctx, url, proxySpec, clients, cookiePath);
                 r.play.youtubeClientProfile = i;
-                if (i > 0) {
+                if (n > 0) {
                     Log.i(TAG, "换用播放器客户端 " + clients + " 后解析成功");
+                }
+                if (i != prefs.youtubeClientProfile()) {
+                    prefs.setYoutubeClientProfile(i);
                 }
                 return r;
             } catch (IOException e) {
@@ -356,7 +374,7 @@ public final class YouTubeEngine {
                 if (related && firstClientRelated == null) {
                     firstClientRelated = e;
                 }
-                boolean more = i < PLAYER_CLIENT_LADDER.length - 1;
+                boolean more = n < profiles - 1;
                 // 只有看着像风控 / 客户端问题时才继续往下试。
                 // 真正私有的视频回的是 "Private video. Sign in ..."，
                 // 不在 clientRelated 的名单里，不会触发这条重试链。
@@ -364,7 +382,7 @@ public final class YouTubeEngine {
                     throw e;
                 }
                 Log.w(TAG, "客户端 " + clients + " 解析失败（" + shorten(e.getMessage(), 120)
-                        + "），改用 " + PLAYER_CLIENT_LADDER[i + 1] + " 重试");
+                        + "），改用 " + PLAYER_CLIENT_LADDER[(i + 1) % profiles] + " 重试");
             }
         }
 
@@ -545,7 +563,8 @@ public final class YouTubeEngine {
         if (profile < 0 || profile >= PLAYER_CLIENT_LADDER.length) {
             throw new IOException("播放器客户端档位越界：" + profile);
         }
-        Result r = resolveOnce(ctx, url, proxySpec, PLAYER_CLIENT_LADDER[profile]);
+        String cookiePath = writeCookieFile(ctx, new Prefs(ctx).youtubeCookie());
+        Result r = resolveOnce(ctx, url, proxySpec, PLAYER_CLIENT_LADDER[profile], cookiePath);
         r.play.youtubeClientProfile = profile;
         return r;
     }
@@ -557,7 +576,7 @@ public final class YouTubeEngine {
      *                      {@code null} 表示不加这个参数
      */
     private static Result resolveOnce(Context ctx, String url, String proxySpec,
-                                      String playerClients) throws IOException {
+                                      String playerClients, String cookiePath) throws IOException {
         YoutubeDLRequest req = new YoutubeDLRequest(url);
         // --dump-single-json：把解析结果整个吐成一行 JSON，不下载任何字节。
         // 这是把 yt-dlp 当「纯解析器」用的关键。
@@ -585,6 +604,13 @@ public final class YouTubeEngine {
             req.addOption("--extractor-args", "youtube:player_client=" + playerClients);
         }
 
+        // Cookies 是可选的一档退路：出口 IP 被风控时，匿名请求会吃
+        // "Sign in to confirm you're not a bot"，而带登录态的请求能走到
+        // 已登录客户端。这里传的是临时文件路径 —— yt-dlp 只读不改。
+        if (cookiePath != null) {
+            req.addOption("--cookies", cookiePath);
+        }
+
         YoutubeDLResponse resp;
         try {
             // 这个重载不带进度回调，因此不会碰到 kotlin.jvm.functions.Function3。
@@ -600,6 +626,14 @@ public final class YouTubeEngine {
         String out = resp.getOut();
         if (resp.getExitCode() != 0 || out == null || out.trim().isEmpty()) {
             String e = resp.getErr();
+            // 界面上只显示前 300 字，排查时需要完整那一段 ——
+            // JS 运行时有没有被识别、YouTube 到底回了哪句 playability 状态，
+            // 都只在完整 stderr 里。logcat 里留一份，省得下次再复现一遍。
+            if (e != null && !e.trim().isEmpty()) {
+                Log.w(TAG, "yt-dlp 解析失败（客户端=" + (playerClients == null ? "默认" : playerClients)
+                        + (cookiePath != null ? "，带 cookies" : "")
+                        + "）：\n" + shorten(e, 4000));
+            }
             throw new IOException("yt-dlp 解析失败：" + shorten(e == null ? "" : e, 300));
         }
 
@@ -941,6 +975,87 @@ public final class YouTubeEngine {
     // ------------------------------------------------------------------
     // 工具
     // ------------------------------------------------------------------
+
+    /**
+     * 把偏好里的 Cookies 原文转成 yt-dlp 能吃的临时文件。
+     *
+     * <p>两种输入都收：直接粘贴的 {@code Cookie: a=b; c=d} 请求头，
+     * 或浏览器扩展导出的 Netscape {@code cookies.txt} 原文（含制表符）。
+     * 前者按 YouTube / Google 两个域展开 —— 只写 {@code .youtube.com}
+     * 会漏掉 {@code .google.com} 上的登录态 cookie，反之亦然。</p>
+     *
+     * <p>文件落在 {@code cacheDir}，不写外部存储：cookie 是账号凭据，
+     * 不该出现在任何别的应用扫得到的位置。</p>
+     *
+     * @return 临时文件绝对路径；未配置或写失败时返回 {@code null}（退回匿名请求）
+     */
+    private static String writeCookieFile(Context ctx, String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return null;
+        }
+        String text = toNetscape(raw);
+        if (text == null || text.isEmpty()) {
+            return null;
+        }
+        try {
+            File f = new File(ctx.getCacheDir(), "yt-cookies.txt");
+            try (OutputStream out = new FileOutputStream(f)) {
+                out.write(text.getBytes(StandardCharsets.UTF_8));
+            }
+            Log.i(TAG, "已挂载 YouTube cookies（" + text.length() + " 字节）");
+            return f.getAbsolutePath();
+        } catch (IOException e) {
+            Log.w(TAG, "写入 cookies 文件失败: " + e);
+            return null;
+        }
+    }
+
+    /** 把两种常见 Cookies 写法统一成 Netscape cookies.txt 格式。 */
+    private static String toNetscape(String raw) {
+        String s = raw.trim();
+        // 已经是 Netscape 格式：域 / 包含子域 / 路径 / secure / 过期 / 名 / 值
+        // 用制表符分隔。原样透传，不重新拼 —— 浏览器导出的属性比我们猜的准。
+        if (s.indexOf('\t') >= 0) {
+            return s.endsWith("\n") ? s : s + "\n";
+        }
+        // 请求头形态：Cookie: a=b; c=d
+        if (s.regionMatches(true, 0, "cookie:", 0, 7)) {
+            s = s.substring(7).trim();
+        }
+        StringBuilder sb = new StringBuilder("# Netscape HTTP Cookie File\n");
+        long expire = 2147483647L;  // 会话 cookie 容易被当成已过期，给一个远期时间
+        for (String part : s.split("[;\\r\\n]")) {
+            String p = part.trim();
+            if (p.isEmpty() || p.startsWith("#")) {
+                continue;
+            }
+            int eq = p.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            String name = p.substring(0, eq).trim();
+            String value = p.substring(eq + 1).trim();
+            if (name.isEmpty()) {
+                continue;
+            }
+            // YouTube 的登录态横跨 youtube.com 与 google.com 两个域，
+            // 少写一边就会表现成「明明配了 cookie，yt-dlp 还是匿名」。
+            appendCookie(sb, ".youtube.com", name, value, expire);
+            appendCookie(sb, ".google.com", name, value, expire);
+        }
+        return sb.length() > "# Netscape HTTP Cookie File\n".length() ? sb.toString() : null;
+    }
+
+    private static void appendCookie(StringBuilder sb, String domain, String name, String value,
+                                     long expire) {
+        sb.append(domain).append('\t')
+                .append("TRUE").append('\t')
+                .append('/').append('\t')
+                .append("TRUE").append('\t')
+                .append(expire).append('\t')
+                .append(name).append('\t')
+                .append(value).append('\n');
+    }
 
     private static String describe(Throwable t) {
         String m = t.getMessage();

@@ -2022,6 +2022,13 @@ public class MainActivity extends Activity
         final EditText etProxy = content.findViewById(R.id.etProxy);
         etProxy.setText(prefs.youtubeProxy());
 
+        // Cookies 可能很长（Netscape 全文），直接放进多行输入框；
+        // 和代理一样，等面板关闭时统一落盘，不额外做「保存」按钮。
+        final EditText etCookie = content.findViewById(R.id.etYtCookie);
+        if (etCookie != null) {
+            etCookie.setText(prefs.youtubeCookie());
+        }
+
         final TextView tvDlp = content.findViewById(R.id.tvYtDlpVersion);
         final Button btnUpdate = content.findViewById(R.id.btnUpdateYtDlp);
         tvDlp.setText(R.string.settings_engine_checking);
@@ -2150,11 +2157,11 @@ public class MainActivity extends Activity
 
         // ---- 关闭 ----
         content.findViewById(R.id.btnSheetClose).setOnClickListener(v -> {
-            commitSettings(swAvc, etProxy);
+            commitSettings(swAvc, etProxy, etCookie);
             sheet.dismiss();
         });
 
-        sheet.setOnDismissListener(d -> commitSettings(swAvc, etProxy));
+        sheet.setOnDismissListener(d -> commitSettings(swAvc, etProxy, etCookie));
         sheet.show();
     }
 
@@ -2165,7 +2172,7 @@ public class MainActivity extends Activity
      * 不需要也不应该由「面板关闭」这个动作来同步。以前它每次收起面板都会把输入框
      * 里的内容写回 SESSDATA，万一用户改了一半没提交，反而会把好的登录态覆盖掉。</p>
      */
-    private void commitSettings(Switch swAvc, EditText etProxy) {
+    private void commitSettings(Switch swAvc, EditText etProxy, EditText etCookie) {
         boolean changed = swAvc.isChecked() != prefs.preferAvc();
         prefs.setPreferAvc(swAvc.isChecked());
 
@@ -2173,6 +2180,16 @@ public class MainActivity extends Activity
             String proxy = etProxy.getText().toString().trim();
             if (!proxy.equals(prefs.youtubeProxy())) {
                 prefs.setYoutubeProxy(proxy);
+                changed = true;
+            }
+        }
+
+        if (etCookie != null) {
+            // 只去首尾空白，不做格式校验：两种写法（请求头 / Netscape）
+            // 都在引擎侧统一，界面这里不应该替用户判断对错
+            String cookie = etCookie.getText().toString().trim();
+            if (!cookie.equals(prefs.youtubeCookie())) {
+                prefs.setYoutubeCookie(cookie);
                 changed = true;
             }
         }

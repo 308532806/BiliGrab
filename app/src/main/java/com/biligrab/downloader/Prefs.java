@@ -20,6 +20,25 @@ public final class Prefs {
     private static final String KEY_PREFER_AVC = "prefer_avc";
     private static final String KEY_THEME = "theme_mode";
     private static final String KEY_PROXY = "youtube_proxy";
+    /**
+     * YouTube 的 Cookies（Netscape cookies.txt 原文，或浏览器里的
+     * {@code Cookie: a=b; c=d} 请求头）。
+     *
+     * <p>不是必填项，但它决定「被 YouTube 判定为机器人」时还有没有退路：
+     * 机房 / VPN 出口被风控时，未登录请求会直接吃
+     * {@code Sign in to confirm you're not a bot}。带上登录态 Cookies 后
+     * yt-dlp 会切到「已登录」客户端（{@code tv_downgraded,web}），
+     * 通过率明显更高，顺带还能下年龄限制视频。</p>
+     */
+    private static final String KEY_YT_COOKIE = "youtube_cookie";
+    /**
+     * 上一次解析成功的那一档播放器客户端。
+     *
+     * <p>风控是按出口 IP 的，同一台设备在同一个网络上往往「哪一档能用」
+     * 是稳定的。记住它，下次就不用从第一档一路撞过去 —— 每次失败都要
+     * 起一次 Python，四五个来回就是十几秒。</p>
+     */
+    private static final String KEY_YT_PROFILE = "youtube_client_profile";
     private static final String KEY_SKIN = "ui_skin";
     private static final String KEY_PRIMARY = "ui_primary";
 
@@ -164,6 +183,24 @@ public final class Prefs {
 
     public void setYoutubeProxy(String v) {
         sp.edit().putString(KEY_PROXY, v == null ? "" : v.trim()).apply();
+    }
+
+    /** YouTube Cookies 原文。空串表示未配置（yt-dlp 走匿名请求）。 */
+    public String youtubeCookie() {
+        return sp.getString(KEY_YT_COOKIE, "").trim();
+    }
+
+    public void setYoutubeCookie(String v) {
+        sp.edit().putString(KEY_YT_COOKIE, v == null ? "" : v.trim()).apply();
+    }
+
+    /** 上次成功使用的播放器客户端档位；-1 表示还没有记录。 */
+    public int youtubeClientProfile() {
+        return sp.getInt(KEY_YT_PROFILE, -1);
+    }
+
+    public void setYoutubeClientProfile(int v) {
+        sp.edit().putInt(KEY_YT_PROFILE, v).apply();
     }
 
     /**

@@ -401,6 +401,9 @@
     <string name="settings_proxy_label">代理</string>
     <string name="settings_proxy_hint">192.168.1.10:7890</string>
     <string name="settings_proxy_help">YouTube 在中国大陆无法直连，必须先填代理。该设置只作用于 YouTube，B 站仍走直连。</string>
+    <string name="settings_cookie_label">Cookies（可选）</string>
+    <string name="settings_cookie_hint">粘贴 Cookie 请求头，或 cookies.txt 全文</string>
+    <string name="settings_cookie_help">只有 YouTube 判定「你不是机器人」失败时才需要它。填上后 yt-dlp 会带登录态请求：年龄限制视频能下，机房 / VPN 出口的通过率也更高。清空即恢复匿名；内容只存在本机。</string>
     <string name="settings_update_engine">更新引擎</string>
     <string name="settings_engine_version">解析引擎 %1$s</string>
     <string name="settings_engine_missing">解析引擎不可用</string>
