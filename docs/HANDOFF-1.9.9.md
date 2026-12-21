@@ -15,7 +15,8 @@
   应用把它显示成「这个视频不可用 —— 可能已被删除、设为私有，或限制了地区」。
 - 结论：**视频没被删**（oEmbed 能拿到标题），是出口 IP 被 YouTube 风控时
   客户端回的误导性文案，而旧版客户端阶梯根本没重试、错误文案还把它说成删稿。
-- 本地已提交 `1.9.9` 的修复，**尚未真机验证、尚未推送/发布**。
+- 修复已提交并推送到 `origin/main`（`e75c746`、`53e2892`），GitHub Actions
+  run #81 构建通过；**尚未真机验证、尚未打 tag / 发布 Release**。
 - 本地构建产物：`dist\BiliGrab-1.9.9.apk`（19,407,416 B，
   sha256 `a5a1a2a3ef732ec46b3bc7c426992ea85476d7548b8428d64ccaece71f925063`；
   2026-12-21 22:5x 构建，签名与 1.9.4~1.9.8 同证书 `5F:71:50:AA…`）。
@@ -60,7 +61,7 @@ adb -s <serial> logcat -d | Select-String -Pattern 'JS Challenge Providers|js-ru
 
 ## 3. 当前状态
 
-- 本地 `main`：`e75c746`（1.9.8 之后的修复提交）+ 本轮未提交的 Cookies/记忆/日志改动。
+- `main`：`53e2892`（含 `e75c746` 与本轮 Cookies/记忆/日志改动），已推送。
 - `dist\BiliGrab-1.9.9.apk` 已构建，**未装到任何设备**。
 - GitHub 上的最新 release 仍是 1.9.8。
 
