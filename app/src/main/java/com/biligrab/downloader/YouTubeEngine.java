@@ -12,6 +12,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.BufferedInputStream;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -97,6 +98,9 @@ public final class YouTubeEngine {
                 YoutubeDL.getInstance().init(ctx.getApplicationContext());
                 long ms = System.currentTimeMillis() - t0;
                 sInited = true;
+                // 必须先置 sInited 再调：version() 会反过来走 ensureReady，
+                // 顺序反了就是无限递归。
+                syncBundledEngine(ctx);
                 Log.i(TAG, "Python 运行时初始化完成，耗时 " + ms + "ms");
                 return "";
             } catch (Throwable t) {
@@ -148,6 +152,144 @@ public final class YouTubeEngine {
             Log.w(TAG, "读取 yt-dlp 版本失败: " + t);
         }
         return sVersion;
+    }
+
+    /**
+     * 覆盖安装新 APK 之后，把内置引擎同步到已经解压的那份上。
+     *
+     * <p><b>这是一个真实踩到的坑。</b>youtubedl-android 的 {@code init_ytdlp}
+     * 只在目标文件**不存在**时才从 {@code res/raw} 解压。也就是说覆盖安装后，
+     * 旧版解压出来的 yt-dlp 会一直留着：新 APK 里明明放了新引擎，用户跑的还是
+     * 几个月前的旧引擎，升级看起来「没生效」。1.9.9 就撞上了这件事 ——
+     * 出厂内置 2026.12.12，机器上却还在跑 2026.08.19。</p>
+     *
+     * <p>这里在初始化后比一次版本：内置的比已解压的新才重新解压；
+     * 反之（用户点过「更新引擎」拿到更新的版本）保留用户的，绝不回退。</p>
+     */
+    private static void syncBundledEngine(Context ctx) {
+        String bundled = bundledVersion(ctx);
+        if (bundled.isEmpty()) {
+            return;
+        }
+        String installed = version(ctx);
+        if (!installed.isEmpty() && compareVersions(bundled, installed) <= 0) {
+            return;
+        }
+        Log.i(TAG, "内置引擎 " + bundled + " 比已解压的 "
+                + (installed.isEmpty() ? "（读不到版本）" : installed) + " 新，重新解压");
+        if (installBundledEngine(ctx)) {
+            sVersion = "";
+            Log.i(TAG, "内置引擎已解压，当前版本 " + version(ctx));
+        }
+    }
+
+    /** 把 APK 里的 {@code res/raw/ytdlp} 写到库使用的解压路径上。 */
+    private static boolean installBundledEngine(Context ctx) {
+        File dir = new File(new File(ctx.getNoBackupFilesDir(), YoutubeDL.baseName),
+                YoutubeDL.ytdlpDirName);
+        if (!dir.exists() && !dir.mkdirs()) {
+            Log.w(TAG, "无法创建引擎目录 " + dir);
+            return false;
+        }
+        File target = new File(dir, YoutubeDL.ytdlpBin);
+        File tmp = new File(dir, YoutubeDL.ytdlpBin + ".bundled");
+        //noinspection ResultOfMethodCallIgnored
+        tmp.delete();
+        try (InputStream in = ctx.getResources().openRawResource(R.raw.ytdlp);
+             OutputStream out = new FileOutputStream(tmp)) {
+            long n = Http.copy(in, out, null, -1L);
+            if (n < 100_000L) {
+                Log.w(TAG, "内置 yt-dlp 只有 " + n + " 字节，放弃替换");
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                return false;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "解压内置 yt-dlp 失败: " + t);
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            return false;
+        }
+        //noinspection ResultOfMethodCallIgnored
+        target.delete();
+        if (!tmp.renameTo(target)) {
+            Log.w(TAG, "替换 yt-dlp 失败");
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * 读 {@code res/raw/ytdlp} 里写的版本号。读不出来返回空串。
+     *
+     * <p>为什么要在运行时解析 zip 而不是写一个 Java 常量：常量会和
+     * {@code scripts/fetch-vendor.ps1} 里的版本号各写一份，早晚会漂。
+     * zipapp 前面还有一行 shebang，ZipInputStream 要求从本地文件头开始，
+     * 所以得先跳过第一行。</p>
+     */
+    private static String bundledVersion(Context ctx) {
+        try (InputStream raw = new BufferedInputStream(
+                     ctx.getResources().openRawResource(R.raw.ytdlp))) {
+            int b;
+            while ((b = raw.read()) != -1) {
+                if (b == '\n') {
+                    break;
+                }
+            }
+            try (java.util.zip.ZipInputStream zin = new java.util.zip.ZipInputStream(raw)) {
+                java.util.zip.ZipEntry e;
+                while ((e = zin.getNextEntry()) != null) {
+                    if (!"yt_dlp/version.py".equals(e.getName())) {
+                        continue;
+                    }
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = zin.read(buf)) > 0) {
+                        bos.write(buf, 0, n);
+                    }
+                    java.util.regex.Matcher m = java.util.regex.Pattern
+                            .compile("__version__\\s*=\\s*'([^']+)'")
+                            .matcher(bos.toString("UTF-8"));
+                    return m.find() ? m.group(1) : "";
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "读取内置 yt-dlp 版本失败: " + t);
+        }
+        return "";
+    }
+
+    /** 只比数字段：{@code 2026.12.12} 对比 {@code 2026.8.19} 也要正确。 */
+    private static int compareVersions(String a, String b) {
+        String[] x = a.split("[^0-9]+");
+        String[] y = b.split("[^0-9]+");
+        int n = Math.max(x.length, y.length);
+        for (int i = 0; i < n; i++) {
+            int vx = versionSegment(x, i);
+            int vy = versionSegment(y, i);
+            if (vx != vy) {
+                return vx < vy ? -1 : 1;
+            }
+        }
+        return 0;
+    }
+
+    private static int versionSegment(String[] parts, int i) {
+        if (parts == null || i >= parts.length || parts[i].isEmpty()) {
+            return 0;
+        }
+        String s = parts[i];
+        if (s.length() > 9) {
+            s = s.substring(0, 9);
+        }
+        try {
+            return Integer.parseInt(s);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     /**
@@ -970,6 +1112,250 @@ public final class YouTubeEngine {
                 || u.contains("m.youtube.com/")
                 || u.startsWith("youtu.be/")
                 || u.contains("//youtu.be/");
+    }
+
+    // ------------------------------------------------------------------
+    // 自检
+    // ------------------------------------------------------------------
+
+    /** 自检输出回调。实现方负责切回 UI 线程。 */
+    public interface DiagSink {
+        void line(String text);
+    }
+
+    /**
+     * 自检用的控制视频。
+     *
+     * <p>选它是因为：全球可用、公开、无年龄限制，而且被缓存得到处都是。
+     * 连它都解析不了，问题就在网络出口或引擎上，而不是用户那条链接 ——
+     * 这是自检里最有信息量的一次对照。</p>
+     */
+    private static final String DIAG_CONTROL_URL =
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+
+    /**
+     * 把「引擎 / 运行时 / 五档客户端 / 控制视频 / 目标视频」一次跑完，
+     * 结果按行吐给 {@code sink}。
+     *
+     * <p>存在的理由：YouTube 的失败在界面上永远只剩一句转述，而真正的判据
+     * （JS 运行时有没有被识别、每一档客户端各自的报错）只存在于 yt-dlp 的
+     * stderr 里。没有 adb 的时候，让用户点一下「自检」再截图，
+     * 比隔着屏幕猜十轮快。</p>
+     *
+     * <p>阻塞调用，必须在后台线程执行；一次约 30–90 秒。</p>
+     */
+    public static void diagnose(Context ctx, String proxySpec, String targetUrl, DiagSink sink) {
+        emitLine(sink, "=== BiliGrab YouTube 自检 ===");
+        try {
+            String initErr = ensureReady(ctx);
+            if (!initErr.isEmpty()) {
+                emitLine(sink, "引擎初始化失败：" + initErr);
+                return;
+            }
+            Prefs prefs = new Prefs(ctx);
+            String cookieText = prefs.youtubeCookie();
+            // 内置版与已解压版分开写：两者不一致正是「升级了却没生效」的现场
+            String running = version(ctx);
+            String bundled = bundledVersion(ctx);
+            emitLine(sink, "已解压引擎：" + (running.isEmpty() ? "（读不到）" : running)
+                    + "　APK 内置：" + (bundled.isEmpty() ? "（读不到）" : bundled));
+            emitLine(sink, "代理：" + (isBlank(proxySpec) ? "直连（跟随系统 VPN）" : proxySpec.trim()));
+            emitLine(sink, "出口 IP：" + geoSummary(proxySpec));
+            emitLine(sink, "Cookies：" + (cookieText.isEmpty()
+                    ? "未设置" : "已设置（" + cookieText.length() + " 字符）"));
+            String cookiePath = writeCookieFile(ctx, cookieText);
+
+            emitLine(sink, "");
+            emitLine(sink, "--- 运行时（决定播放器 JS 能不能解） ---");
+            try {
+                List<String> runtime = runtimeSummary(ctx, proxySpec, cookiePath);
+                if (runtime.isEmpty()) {
+                    emitLine(sink, "（没读到 yt-dlp 的调试输出）");
+                } else {
+                    for (String l : runtime) {
+                        emitLine(sink, l);
+                    }
+                }
+            } catch (Throwable t) {
+                emitLine(sink, "读取运行时信息失败：" + oneLine(t.getMessage(), 240));
+            }
+
+            emitLine(sink, "");
+            emitLine(sink, "--- 控制视频（全球可用；连它都失败 = 出口/引擎问题） ---");
+            int okProfile = -1;
+            for (int i = 0; i < PLAYER_CLIENT_LADDER.length; i++) {
+                String tag = "档位" + i + " [" + clientProfileName(i) + "]";
+                long t0 = System.currentTimeMillis();
+                try {
+                    Result r = resolveOnce(ctx, DIAG_CONTROL_URL, proxySpec,
+                            PLAYER_CLIENT_LADDER[i], cookiePath);
+                    long ms = System.currentTimeMillis() - t0;
+                    emitLine(sink, tag + " 成功：" + r.play.videos.size() + " 个画质，" + ms + "ms");
+                    if (okProfile < 0) {
+                        okProfile = i;
+                    }
+                } catch (Throwable t) {
+                    long ms = System.currentTimeMillis() - t0;
+                    emitLine(sink, tag + " 失败（" + ms + "ms）：" + rawErrorLine(t));
+                }
+            }
+
+            String target = targetUrl == null ? "" : targetUrl.trim();
+            if (!target.isEmpty()) {
+                emitLine(sink, "");
+                emitLine(sink, "--- 你的链接 ---");
+                emitLine(sink, target);
+                int p = okProfile >= 0 ? okProfile : 0;
+                long t0 = System.currentTimeMillis();
+                try {
+                    Result r = resolveOnce(ctx, target, proxySpec,
+                            PLAYER_CLIENT_LADDER[p], cookiePath);
+                    emitLine(sink, "档位" + p + " 成功：" + r.play.videos.size() + " 个画质，"
+                            + (System.currentTimeMillis() - t0) + "ms");
+                } catch (Throwable t) {
+                    emitLine(sink, "档位" + p + " 失败（" + (System.currentTimeMillis() - t0) + "ms）："
+                            + rawErrorLine(t));
+                }
+            }
+
+            emitLine(sink, "");
+            emitLine(sink, "--- 结论怎么读 ---");
+            emitLine(sink, "· 控制视频全部失败 → 网络出口被 YouTube 风控：换节点，或填 Cookies");
+            emitLine(sink, "· 控制视频成功、你的链接失败 → 这条视频本身有限制（年龄 / 地区），需要 Cookies");
+            emitLine(sink, "· 运行时里 JS Challenge 全是 unavailable → 引擎的 QuickJS 没被识别，属于应用问题");
+            emitLine(sink, "· 自检结束，把这段截图或复制给作者即可");
+        } catch (Throwable t) {
+            emitLine(sink, "自检异常中止：" + oneLine(t.getMessage(), 240));
+        }
+    }
+
+    /**
+     * 跑一次带 {@code -v} 的解析，把 yt-dlp 自己报告的环境信息挑出来。
+     *
+     * <p>最要紧的是 {@code JS runtimes} 与 {@code JS Challenge Providers} 两行：
+     * 它们直接回答「QuickJS 有没有被识别」。这一条在 Android 上从来没法只靠
+     * 读代码确定 —— 二进制在、路径对，不等于解释器能被执行。</p>
+     */
+    private static List<String> runtimeSummary(Context ctx, String proxySpec, String cookiePath)
+            throws Exception {
+        YoutubeDLRequest req = new YoutubeDLRequest(DIAG_CONTROL_URL);
+        req.addOption("-v");
+        req.addOption("--simulate");
+        req.addOption("--no-playlist");
+        if (!isBlank(proxySpec)) {
+            String p = proxySpec.trim();
+            req.addOption("--proxy", p.startsWith("http") ? p : "http://" + p);
+        }
+        if (cookiePath != null) {
+            req.addOption("--cookies", cookiePath);
+        }
+        YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req);
+        String err = resp == null ? null : resp.getErr();
+        List<String> out = new ArrayList<>();
+        if (err == null) {
+            return out;
+        }
+        String[] keys = {
+                "yt-dlp version", "Python ", "JS runtimes", "JS Challenge Providers",
+                "PO Token Providers", "Proxy map", "Request Handlers",
+        };
+        for (String line : err.split("\n")) {
+            String l = line.trim();
+            for (String k : keys) {
+                if (l.contains(k)) {
+                    out.add(oneLine(l, 400));
+                    break;
+                }
+            }
+            if (out.size() >= 12) {
+                break;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 查一次出口 IP 与归属地。
+     *
+     * <p>YouTube 的区域限制与风控都跟着出口 IP 走，而用户往往只知道
+     * 「我开了 VPN」。这一行能直接回答「你从哪个国家出去的」——
+     * 例如结果落在机房段，前面那些 Video unavailable 就有解释了。</p>
+     */
+    private static String geoSummary(String proxySpec) {
+        java.net.HttpURLConnection c = null;
+        try {
+            java.net.Proxy proxy = null;
+            if (!isBlank(proxySpec)) {
+                String p = proxySpec.trim().replaceFirst("^https?://", "");
+                int colon = p.lastIndexOf(':');
+                if (colon > 0) {
+                    proxy = new java.net.Proxy(java.net.Proxy.Type.HTTP,
+                            new java.net.InetSocketAddress(p.substring(0, colon),
+                                    Integer.parseInt(p.substring(colon + 1))));
+                }
+            }
+            java.net.URL u = new java.net.URL("https://ipinfo.io/json");
+            c = (java.net.HttpURLConnection) (proxy == null ? u.openConnection() : u.openConnection(proxy));
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setRequestProperty("User-Agent", "BiliGrab-self-test");
+            int code = c.getResponseCode();
+            if (code != 200) {
+                return "获取失败（HTTP " + code + "）";
+            }
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            try (InputStream in = c.getInputStream()) {
+                byte[] buf = new byte[2048];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    bos.write(buf, 0, n);
+                }
+            }
+            JSONObject j = new JSONObject(bos.toString("UTF-8"));
+            return j.optString("ip", "?") + "　" + j.optString("country", "?")
+                    + " / " + j.optString("org", "?");
+        } catch (Throwable t) {
+            return "获取失败：" + oneLine(t.getMessage(), 100);
+        } finally {
+            if (c != null) {
+                c.disconnect();
+            }
+        }
+    }
+
+    private static void emitLine(DiagSink sink, String text) {
+        if (sink != null) {
+            sink.line(text == null ? "" : text);
+        }
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.trim().isEmpty();
+    }
+
+    /** 从异常里挑出最能说明问题的那一行（通常是 yt-dlp 的 ERROR 行）。 */
+    private static String rawErrorLine(Throwable t) {
+        if (t == null) {
+            return "未知错误";
+        }
+        String m = t.getMessage();
+        if (m == null || m.isEmpty()) {
+            return t.getClass().getSimpleName();
+        }
+        for (String line : m.split("\n")) {
+            if (line.contains("ERROR")) {
+                return oneLine(line, 320);
+            }
+        }
+        return oneLine(m, 320);
+    }
+
+    private static String oneLine(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        String t = s.replace('\r', ' ').replace('\n', ' ').trim();
+        return t.length() <= max ? t : t.substring(0, max) + "…";
     }
 
     // ------------------------------------------------------------------

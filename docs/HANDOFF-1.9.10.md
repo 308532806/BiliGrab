@@ -1,4 +1,4 @@
-# BiliGrab 交接文档 —— 1.9.9（YouTube 修复轮）
+# BiliGrab 交接文档 —— 1.9.10（YouTube 修复轮）
 
 > 接手对象：另一个 AI / 另一个开发者。
 > 本文档是 `docs/HANDOFF-1.9.2.md` 的增量：1.9.2 里仍然有效的构建、安装、
@@ -15,13 +15,15 @@
   应用把它显示成「这个视频不可用 —— 可能已被删除、设为私有，或限制了地区」。
 - 结论：**视频没被删**（oEmbed 能拿到标题），是出口 IP 被 YouTube 风控时
   客户端回的误导性文案，而旧版客户端阶梯根本没重试、错误文案还把它说成删稿。
-- 修复已提交并推送到 `origin/main`（`e75c746`、`53e2892`），GitHub Actions
-  run #81 构建通过；**尚未真机验证、尚未打 tag / 发布 Release**。
-- 本地构建产物：`dist\BiliGrab-1.9.9.apk`（19,407,416 B，
-  sha256 `a5a1a2a3ef732ec46b3bc7c426992ea85476d7548b8428d64ccaece71f925063`；
-  2026-12-21 22:5x 构建，签名与 1.9.4~1.9.8 同证书 `5F:71:50:AA…`）。
-  注意：同名 APK 重编一次哈希就变（zip 时间戳），这个值只能用来核对
-  「是不是同一次构建」，不能用来判断源码有没有改动。
+- **1.9.9 用户实测仍然失败**，由此挖出第二个真坑：覆盖安装后
+  youtubedl-android **不会**重新解压 `res/raw/ytdlp`（只在文件不存在时解压），
+  所以机器上一直跑着 2026.08.19 的旧引擎，1.9.9 内置的 2026.12.12 从未生效。
+  1.9.10 修掉了这个同步问题，并加了「网络自检」面板用于远程取现场。
+- 1.9.9 与 1.9.10 均已推送到 `origin/main`；**尚未真机验证、尚未打 tag / 发布 Release**。
+- 本地构建产物：`dist\BiliGrab-1.9.10.apk`（19,415,683 B，
+  sha256 `63130c449c815e1df5e8f078f261c304d5c3b614d0662fdca7c947bd5f1c4209`，
+  同名重编哈希会变）。
+  签名与 1.9.4~1.9.9 同证书 `5F:71:50:AA…`，可直接覆盖安装。
 
 ## 1. 本轮改了什么
 
@@ -37,6 +39,14 @@
 | 客户端记忆 | 记住上次成功的阶梯档位，下次从它开始试 |
 | 诊断日志 | 解析失败时把完整 stderr（≤4000 字）+ 档位 + 是否带 cookies 写进 logcat |
 | 同步项 | `scripts/fetch-vendor.ps1` 默认版本、CI 缓存 key、README、设置面板预览串 |
+
+1.9.10 追加（详见 `docs/release-notes-1.9.10.md`）：
+
+| 项 | 内容 |
+|---|---|
+| 引擎同步 | `ensureReady()` 新增 `syncBundledEngine()`：比「内置版本 vs 已解压版本」，内置更新才重解压，绝不回退用户的手动更新 |
+| 网络自检 | 设置 → YouTube → 网络自检：引擎双版本、出口 IP/归属地、Cookies、JS 运行时、控制视频逐档结果、目标链接结果，可整段复制 |
+| 版本读取 | 运行时解析 zipapp 里的 `yt_dlp/version.py`，不写死 Java 常量（避免和 `fetch-vendor.ps1` 各写一份而漂移） |
 
 ## 2. 一条必须记住的事实修正（1.9.8 之前写错了）
 
@@ -59,30 +69,51 @@ ELF arm64），正好满足 yt-dlp quickjs provider 的最低版本要求（2023
 adb -s <serial> logcat -d | Select-String -Pattern 'JS Challenge Providers|js-runtimes|quickjs'
 ```
 
+## 2.1 第二个真坑：覆盖安装不会换引擎
+
+`youtubedl-android` 的 `init_ytdlp(ctx, dir)` 逻辑是「目标文件不存在才从
+`res/raw/ytdlp` 解压」。覆盖安装 APK 不会删掉已解压文件，于是：
+
+```
+1.9.8 安装 → 解压 2026.08.19
+升级 1.9.9（内置 2026.12.12）→ 文件已存在 → 不重新解压 → 继续跑 2026.08.19
+```
+
+这就是「装了新版还是不行」的直接原因。1.9.10 的 `syncBundledEngine()`
+在每次进程初始化时比版本并覆盖。**以后每次更新内置 yt-dlp，这个机制自动生效，
+不需要再提醒用户点「更新引擎」。**
+
 ## 3. 当前状态
 
-- `main`：`53e2892`（含 `e75c746` 与本轮 Cookies/记忆/日志改动），已推送。
-- `dist\BiliGrab-1.9.9.apk` 已构建，**未装到任何设备**。
+- `main`：含 1.9.9 的两个提交 + 1.9.10 的同步/自检提交，已推送。
+- `dist\BiliGrab-1.9.10.apk` 已构建，**未装到任何设备**。
 - GitHub 上的最新 release 仍是 1.9.8。
 
 ## 4. 需要补的验证（按顺序）
 
 1. **真机装包**（root，同 1.9.2 文档的命令；别 `pm uninstall`）。
-2. **同一个视频**（`https://youtu.be/uYxv5VMLoD4`）解析 → 下载 → 合流：
+2. **装完先进设置看「解析引擎」版本**：应为 `2026.12.12`。
+   若仍显示 `2026.08.19`，说明 `syncBundledEngine()` 没生效，先查这个。
+3. **同一个视频**（`https://youtu.be/uYxv5VMLoD4`）解析 → 下载 → 合流：
    - 预期：解析多花几秒（第一档可能仍被拒），然后某一档成功；
    - logcat 里应看到 `播放器客户端 … 解析成功` 与 `已挂载 YouTube cookies`（若填了）。
-3. **设置面板视觉**：新增的多行 Cookies 输入框（`etYtCookie`）在玻璃面板里
+4. **网络自检面板**：设置 → YouTube → 网络自检，确认输出完整、可复制、
+   滚动正常；重点看「已解压引擎 / APK 内置」两行是否一致、
+   `JS Challenge Providers` 里 `quickjs` 是否 available。
+5. **设置面板视觉**：新增的多行 Cookies 输入框（`etYtCookie`）在玻璃面板里
    的凹陷/高度/滚动是否正常（本轮没有设备，未做视觉验收）。
-4. **Cookies 通路**：粘贴真实 `cookies.txt` 后，logcat 应出现
+6. **Cookies 通路**：粘贴真实 `cookies.txt` 后，logcat 应出现
    `已挂载 YouTube cookies（N 字节）`，且解析不再报 `Sign in to confirm…`。
-5. **B 站回归**：解析 + 下载一个 BV（`BV1GJ411x7h7`）确认没被误伤。
-6. **客户端记忆**：解析成功后 `shared_prefs/biligrab.xml` 应出现
+7. **B 站回归**：解析 + 下载一个 BV（`BV1GJ411x7h7`）确认没被误伤。
+8. **客户端记忆**：解析成功后 `shared_prefs/biligrab.xml` 应出现
    `youtube_client_profile`。
 
 ## 5. 如果真机仍然失败
 
 按证据往下走，不要猜：
 
+0. **先让用户跑一次「网络自检」并复制结果** —— 没有 adb 时这是唯一的现场。
+   一看「已解压/内置引擎」是否一致，二看控制视频是否全失败。
 1. 从 logcat 拿完整 stderr（现在会完整落盘），看三件事：
    - `JS Challenge Providers:` 里有没有 `quickjs`;
    - 是不是所有档位都回同一句（那就是出口 IP 的问题）;
@@ -97,6 +128,6 @@ adb -s <serial> logcat -d | Select-String -Pattern 'JS Challenge Providers|js-ru
 - Cookies 的获取引导：目前要用户自己从浏览器扩展导出，门槛偏高；
   可考虑「从剪贴板一键导入」的说明页或二维码传文件。
 - 解析结果缓存（同一 URL 短时间内重复解析时省一次 Python 启动）。
-- 应用内「YouTube 自检」：引擎版本 + 代理连通性 + 测试视频逐档结果，
-  一次性把现场信息收集齐（本轮因无设备，没加 UI）。
 - 解析过程的取消（用户中途换链接时杀掉 Python 进程）。
+- 自检面板可以再补一项：直接判断目标视频是否 age-restricted / 地区限制
+  （解析 `playabilityStatus` 的 reason，而不是只看报错文本）。

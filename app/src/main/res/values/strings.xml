@@ -404,6 +404,12 @@
     <string name="settings_cookie_label">Cookies（可选）</string>
     <string name="settings_cookie_hint">粘贴 Cookie 请求头，或 cookies.txt 全文</string>
     <string name="settings_cookie_help">只有 YouTube 判定「你不是机器人」失败时才需要它。填上后 yt-dlp 会带登录态请求：年龄限制视频能下，机房 / VPN 出口的通过率也更高。清空即恢复匿名；内容只存在本机。</string>
+    <string name="yt_selftest_title">YouTube 自检</string>
+    <string name="yt_selftest_action">网络自检</string>
+    <string name="yt_selftest_help">解析一直失败？点「网络自检」跑一遍（约 1 分钟），把结果复制或截图发给作者。</string>
+    <string name="yt_selftest_copy">复制全部</string>
+    <string name="yt_selftest_close">关闭</string>
+    <string name="yt_selftest_copied">自检结果已复制</string>
     <string name="settings_update_engine">更新引擎</string>
     <string name="settings_engine_version">解析引擎 %1$s</string>
     <string name="settings_engine_missing">解析引擎不可用</string>

@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  YouTube 自检面板
+  ================
+  一个只读的诊断面板：把引擎版本、JS 运行时、五档播放器客户端各自的解析结果
+  和「你的链接」的结果一次性列出来。
+
+  为什么值得单独一个面板：这些信息平时只出现在 logcat 里，而没有 adb 的用户
+  根本拿不到。结果做成可选中、可整段复制 —— 用户复制或截图发给维护者，
+  比来回猜十轮快得多。
+
+  样式沿用设置面板：底部表单 + 同一张 bg_bottom_sheet + 拖拽把手。
+  正文用等宽字体，因为里面全是「选项=值」这种结构，比例字体读起来会散。
+-->
+<com.biligrab.downloader.ui.NeuLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/diagRoot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_bottom_sheet"
+    android:orientation="vertical"
+    android:paddingBottom="@dimen/space_lg">
+
+    <com.biligrab.downloader.ui.NeuFrame
+        android:layout_width="32dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="@dimen/space_md"
+        android:background="@drawable/bg_sheet_handle" />
+
+    <com.biligrab.downloader.ui.NeuLayout
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/top_app_bar_height"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/screen_margin"
+        android:paddingEnd="@dimen/space_sm">
+
+        <com.biligrab.downloader.ui.NeuText
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/yt_selftest_title"
+            android:textAppearance="@style/Text.TitleLarge" />
+
+        <com.biligrab.downloader.ui.NeuImageButton
+            android:id="@+id/btnDiagClose"
+            style="@style/Widget.IconButton"
+            android:contentDescription="@string/cd_close"
+            android:src="@drawable/ic_close"
+            android:tint="@color/hyper_text_secondary" />
+    </com.biligrab.downloader.ui.NeuLayout>
+
+    <ScrollView
+        android:id="@+id/svDiag"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:clipToPadding="false"
+        android:paddingStart="@dimen/screen_margin"
+        android:paddingEnd="@dimen/screen_margin"
+        android:scrollbarStyle="outsideOverlay">
+
+        <com.biligrab.downloader.ui.NeuText
+            android:id="@+id/tvDiagReport"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:lineSpacingExtra="2dp"
+            android:textIsSelectable="true"
+            android:textColor="@color/hyper_text_secondary"
+            android:textSize="11sp"
+            tools:text="=== BiliGrab YouTube 自检 ===&#10;引擎版本：2026.12.12" />
+    </ScrollView>
+
+    <com.biligrab.downloader.ui.NeuLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_md"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/screen_margin"
+        android:paddingEnd="@dimen/screen_margin">
+
+        <com.biligrab.downloader.ui.NeuButton
+            android:id="@+id/btnDiagCopy"
+            style="@style/Widget.Button.Outlined.Compact"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/yt_selftest_copy" />
+
+        <com.biligrab.downloader.ui.NeuButton
+            android:id="@+id/btnDiagDone"
+            style="@style/Widget.Button.Filled"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/touch_gap"
+            android:layout_weight="1"
+            android:text="@string/yt_selftest_close" />
+    </com.biligrab.downloader.ui.NeuLayout>
+</com.biligrab.downloader.ui.NeuLayout>

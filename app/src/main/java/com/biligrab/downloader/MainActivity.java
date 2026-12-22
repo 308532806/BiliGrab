@@ -2096,6 +2096,17 @@ public class MainActivity extends Activity
             });
         });
 
+        // ---- 自检 ----
+        // 解析失败时最有用的不是「再试一次」，而是把每一档客户端各自的报错
+        // 和 JS 运行时状态一次摊开。面板收起来再做，避免两层底部表单叠加。
+        final Button btnSelfTest = content.findViewById(R.id.btnYtSelfTest);
+        if (btnSelfTest != null) {
+            btnSelfTest.setOnClickListener(v -> {
+                sheet.dismiss();
+                showYtDiagnose();
+            });
+        }
+
         // ---- 外观 ----
         final FlowLayout chipTheme = content.findViewById(R.id.chipTheme);
         final int[] modeValues = {Prefs.THEME_SYSTEM, Prefs.THEME_LIGHT, Prefs.THEME_DARK};
@@ -2163,6 +2174,90 @@ public class MainActivity extends Activity
 
         sheet.setOnDismissListener(d -> commitSettings(swAvc, etProxy, etCookie));
         sheet.show();
+    }
+
+    /**
+     * YouTube 自检面板。
+     *
+     * <p>把引擎版本、JS 运行时、五档播放器客户端各自的解析结果、
+     * 以及「控制视频 / 你这条链接」的对照一次列出来。这些信息平时只在
+     * logcat 里，没有 adb 的用户拿不到 —— 而 YouTube 的故障恰好只能靠它们判断。</p>
+     *
+     * <p>结果可整段复制。约 30–90 秒，所以放后台线程、边跑边刷。</p>
+     */
+    private void showYtDiagnose() {
+        final Dialog dialog = new Dialog(this, R.style.Theme_BiliGrab_BottomSheet);
+        View content = LayoutInflater.from(this).inflate(R.layout.dialog_yt_diag, null, false);
+        dialog.setContentView(content);
+
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.BOTTOM);
+            w.setBackgroundDrawableResource(android.R.color.transparent);
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            lp.gravity = Gravity.BOTTOM;
+            lp.dimAmount = 0.45f;
+            w.setAttributes(lp);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        }
+
+        final ScrollView sv = content.findViewById(R.id.svDiag);
+        final int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.72f);
+        sv.post(() -> {
+            if (sv.getHeight() > maxH) {
+                ViewGroup.LayoutParams lp = sv.getLayoutParams();
+                lp.height = maxH;
+                sv.setLayoutParams(lp);
+            }
+        });
+
+        final TextView tv = content.findViewById(R.id.tvDiagReport);
+        final StringBuilder report = new StringBuilder();
+        final String target = inputUrl.getText().toString().trim();
+        final String proxy = prefs.youtubeProxy();
+
+        content.findViewById(R.id.btnDiagClose).setOnClickListener(v -> dialog.dismiss());
+        content.findViewById(R.id.btnDiagDone).setOnClickListener(v -> dialog.dismiss());
+        content.findViewById(R.id.btnDiagCopy).setOnClickListener(v -> {
+            String text;
+            synchronized (report) {
+                text = report.toString();
+            }
+            copyToClipboard(text);
+            Snackbar.show(findViewById(R.id.root), getString(R.string.yt_selftest_copied));
+        });
+
+        dialog.show();
+        bg.execute(() -> YouTubeEngine.diagnose(this, proxy, target, line -> {
+            String snapshot;
+            synchronized (report) {
+                report.append(line).append('\n');
+                snapshot = report.toString();
+            }
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                tv.setText(snapshot);
+                sv.post(() -> sv.fullScroll(View.FOCUS_DOWN));
+            });
+        }));
+    }
+
+    /** 复制到剪贴板。失败按「没复制成」处理，不抛给用户。 */
+    private void copyToClipboard(String text) {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                    getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("BiliGrab", text));
+            }
+        } catch (Throwable ignored) {
+            // 部分 ROM 的剪贴板会抛权限异常
+        }
     }
 
     /**

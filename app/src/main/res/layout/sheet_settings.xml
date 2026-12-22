@@ -420,6 +420,24 @@
                         android:layout_height="@dimen/button_height"
                         android:text="@string/settings_update_engine" />
                 </com.biligrab.downloader.ui.NeuLayout>
+
+                <!-- 解析一直失败时的下一步不是「再试一次」，而是把运行时与
+                     五档客户端各自的报错摊开。这些信息只在 logcat 里，
+                     普通用户拿不到，所以做成面板 + 一键复制。 -->
+                <com.biligrab.downloader.ui.NeuText
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_sm"
+                    android:text="@string/yt_selftest_help"
+                    android:textAppearance="@style/Text.BodySmall" />
+
+                <com.biligrab.downloader.ui.NeuButton
+                    android:id="@+id/btnYtSelfTest"
+                    style="@style/Widget.Button.Outlined.Compact"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_sm"
+                    android:text="@string/yt_selftest_action" />
             </com.biligrab.downloader.ui.NeuLayout>
 
             <!-- ==================== 外观 ==================== -->
