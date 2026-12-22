@@ -89,6 +89,14 @@ adb -s <serial> logcat -d | Select-String -Pattern 'JS Challenge Providers|js-ru
 - `dist\BiliGrab-1.9.10.apk` 已构建，**未装到任何设备**。
 - GitHub 上的最新 release 仍是 1.9.8。
 
+> **1.9.11 追加**：用户确认引擎已是 2026.12.12 但仍报
+> `Video unavailable. This video is not available`。2026 年 YouTube 的已知行为是
+> 「解不动播放器 JS 挑战时回这句误导性文案」，所以自检面板又加了两项硬证据：
+> ① 直接执行 `<nativeLibraryDir>/libqjs.so --help` 看退出码与版本行；
+> ② 对目标链接跑 `-v`，过滤出每个客户端的 `playability status` 与
+> `JS challenge` / `nsig` / `PO Token` / `ERROR` 行（≤14 行，便于截图）。
+> 下一步动作：等用户把自检截图发来，按 §5 的顺序判断。
+
 ## 4. 需要补的验证（按顺序）
 
 1. **真机装包**（root，同 1.9.2 文档的命令；别 `pm uninstall`）。

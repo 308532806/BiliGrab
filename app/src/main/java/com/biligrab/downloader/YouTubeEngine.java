@@ -1180,6 +1180,30 @@ public final class YouTubeEngine {
                 emitLine(sink, "读取运行时信息失败：" + oneLine(t.getMessage(), 240));
             }
 
+            // QuickJS 到底能不能在这台机器上被执行，只能实跑一次才知道：
+            // 二进制在、路径对，都不等于 SELinux 允许 exec。
+            emitLine(sink, "");
+            emitLine(sink, "--- 内置 QuickJS 执行 ---");
+            emitLine(sink, qjsExecTest(ctx));
+
+            String target = targetUrl == null ? "" : targetUrl.trim();
+            if (!target.isEmpty()) {
+                emitLine(sink, "");
+                emitLine(sink, "--- 目标链接的 yt-dlp 调试行 ---");
+                try {
+                    List<String> dbg = verboseTargetLines(target, proxySpec, cookiePath);
+                    if (dbg.isEmpty()) {
+                        emitLine(sink, "（没有可用的调试行）");
+                    } else {
+                        for (String l : dbg) {
+                            emitLine(sink, l);
+                        }
+                    }
+                } catch (Throwable t) {
+                    emitLine(sink, "抓取失败：" + oneLine(t.getMessage(), 240));
+                }
+            }
+
             emitLine(sink, "");
             emitLine(sink, "--- 控制视频（全球可用；连它都失败 = 出口/引擎问题） ---");
             int okProfile = -1;
@@ -1200,7 +1224,6 @@ public final class YouTubeEngine {
                 }
             }
 
-            String target = targetUrl == null ? "" : targetUrl.trim();
             if (!target.isEmpty()) {
                 emitLine(sink, "");
                 emitLine(sink, "--- 你的链接 ---");
@@ -1255,9 +1278,10 @@ public final class YouTubeEngine {
         if (err == null) {
             return out;
         }
+        // 只留和「JS 能不能解」直接相关的行：输出是给用户截图用的，越长越没人看
         String[] keys = {
                 "yt-dlp version", "Python ", "JS runtimes", "JS Challenge Providers",
-                "PO Token Providers", "Proxy map", "Request Handlers",
+                "PO Token Providers",
         };
         for (String line : err.split("\n")) {
             String l = line.trim();
@@ -1267,7 +1291,89 @@ public final class YouTubeEngine {
                     break;
                 }
             }
-            if (out.size() >= 12) {
+            if (out.size() >= 8) {
+                break;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 直接跑一次内置 QuickJS 的 {@code --help}。
+     *
+     * <p>为什么值得单独测：yt-dlp 判断 JS 运行时可用性的方式就是执行它并解析
+     * 版本行。二进制存在、路径正确、SELinux 允许 exec —— 三件事缺一不可，
+     * 而前两件在代码里看不出来任何问题。这一行直接给出退出码与首行输出，
+     * 是「JS 运行时到底有没有起来」的硬证据。</p>
+     */
+    private static String qjsExecTest(Context ctx) {
+        File qjs = new File(ctx.getApplicationInfo().nativeLibraryDir, "libqjs.so");
+        if (!qjs.exists()) {
+            return "文件不存在：" + qjs.getAbsolutePath();
+        }
+        try {
+            Process p = new ProcessBuilder(qjs.getAbsolutePath(), "--help")
+                    .redirectErrorStream(true)
+                    .start();
+            StringBuilder sb = new StringBuilder();
+            try (InputStream in = p.getInputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0 && sb.length() < 4000) {
+                    sb.append(new String(buf, 0, n, StandardCharsets.UTF_8));
+                }
+            }
+            if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroy();
+                return "超时（5s 未退出）";
+            }
+            String out = sb.toString().trim();
+            String first = out.isEmpty() ? "（无输出）" : oneLine(out, 180);
+            return "exit=" + p.exitValue() + "　" + first;
+        } catch (Throwable t) {
+            return "执行失败：" + oneLine(t.getMessage(), 180);
+        }
+    }
+
+    /**
+     * 抓目标链接在 yt-dlp 里的关键调试行。
+     *
+     * <p>要的是三样东西：每个客户端各自的 {@code playability status}、
+     * JS 挑战的求解过程、以及最后的 ERROR/WARNING。它们合起来能回答
+     * 「YouTube 用哪句话拒绝、在哪一步拒绝」—— 界面上的转述回答不了。</p>
+     */
+    private static List<String> verboseTargetLines(String url, String proxySpec, String cookiePath)
+            throws Exception {
+        YoutubeDLRequest req = new YoutubeDLRequest(url);
+        req.addOption("-v");
+        req.addOption("--simulate");
+        req.addOption("--no-playlist");
+        req.addOption("--socket-timeout", "20");
+        if (!isBlank(proxySpec)) {
+            String p = proxySpec.trim();
+            req.addOption("--proxy", p.startsWith("http") ? p : "http://" + p);
+        }
+        if (cookiePath != null) {
+            req.addOption("--cookies", cookiePath);
+        }
+        YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req);
+        String err = resp == null ? null : resp.getErr();
+        List<String> out = new ArrayList<>();
+        if (err == null) {
+            return out;
+        }
+        String[] keys = {
+                "playability status", "JS challenge", "nsig", "PO Token", "ERROR", "WARNING",
+        };
+        for (String line : err.split("\n")) {
+            String l = line.trim();
+            for (String k : keys) {
+                if (l.contains(k)) {
+                    out.add(oneLine(l, 320));
+                    break;
+                }
+            }
+            if (out.size() >= 14) {
                 break;
             }
         }
