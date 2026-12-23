@@ -1272,8 +1272,15 @@ public final class YouTubeEngine {
         if (cookiePath != null) {
             req.addOption("--cookies", cookiePath);
         }
-        YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req);
-        String err = resp == null ? null : resp.getErr();
+        // 这个库在 exitCode != 0 时会把 stderr 原样塞进异常消息抛出 ——
+        // 而 -v 的调试行恰恰就在 stderr 里，所以两种来源都要接住。
+        String err = null;
+        try {
+            YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req);
+            err = resp == null ? null : resp.getErr();
+        } catch (Throwable t) {
+            err = t.getMessage();
+        }
         List<String> out = new ArrayList<>();
         if (err == null) {
             return out;
@@ -1356,8 +1363,13 @@ public final class YouTubeEngine {
         if (cookiePath != null) {
             req.addOption("--cookies", cookiePath);
         }
-        YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req);
-        String err = resp == null ? null : resp.getErr();
+        String err = null;
+        try {
+            YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req);
+            err = resp == null ? null : resp.getErr();
+        } catch (Throwable t) {
+            err = t.getMessage();
+        }
         List<String> out = new ArrayList<>();
         if (err == null) {
             return out;

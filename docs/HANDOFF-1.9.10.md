@@ -97,6 +97,17 @@ adb -s <serial> logcat -d | Select-String -Pattern 'JS Challenge Providers|js-ru
 > `JS challenge` / `nsig` / `PO Token` / `ERROR` 行（≤14 行，便于截图）。
 > 下一步动作：等用户把自检截图发来，按 §5 的顺序判断。
 
+> **1.9.12 + 真机测试记录（2026-12-23，OPPO PDPT00 / Android 12 / Magisk root）**：
+> 1.9.11 自检的「目标链接的 yt-dlp 调试行」抓不到内容 —— youtubedl-android 在
+> exitCode≠0 时把 stderr 塞在异常 message 里抛出，已改为 try/catch 接 message。
+> 真机结果：1.9.7→1.9.11 覆盖安装成功；引擎同步 2026.12.12 成功；
+> JS runtimes quickjs-2025-04-26 / JS Challenge Providers quickjs（正常）；
+> 控制视频 dQw4w9WgXcQ 档位 0/1/3/4 成功、144P 全链路下载 5,539,542 B MP4 成功；
+> 目标 BaKnWm1TDXc 五档全 LOGIN_REQUIRED（Sign in to confirm you're not a bot）；
+> 试 CPE 六个手动节点均 bot check（已恢复 Gemini自动优选）。
+> 结论：同出口下 dQw4w9WgXcQ 可下、该 ASMR 视频被要求登录 → 按视频风控，
+> 需登录 Cookies 或更干净出口。1.9.12 的 APK 与 1.9.11 同大小同签名。
+
 ## 4. 需要补的验证（按顺序）
 
 1. **真机装包**（root，同 1.9.2 文档的命令；别 `pm uninstall`）。
